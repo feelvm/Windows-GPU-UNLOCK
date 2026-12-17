@@ -1,103 +1,96 @@
 # RTX 3060 Laptop (10de:2560) port — working notes
 
 Target machine: **Lenovo Legion 5 17ACH6H (`82JY`)**, BIOS `GKCN65WW`,
-Ryzen 7 5800H (iGPU currently disabled by firmware: no `1002:` device on PCI),
-**RTX 3060 Laptop GPU `10de:2560` / subsystem `17aa:3a81`**, GA106M, **6 GiB**,
+Ryzen 7 5800H (iGPU disabled by firmware: no `1002:` device on PCI),
+**RTX 3060 Laptop GPU `10de:2560` / subsystem `17aa:3a81`**, GA106M, **6 GiB** (`0x1800` MiB),
 VBIOS `94.06.13.40.81`, bus `01:00.0`, Windows 11 Enterprise 26300, driver `621.47`.
 The internal 1920x1080@144 panel is driven by the RTX itself (discrete/dGPU mode).
-
-Status: **phase 1 — read-only probe capture.** Nothing here authorises a write to the GPU yet.
 
 | Phase | What | State |
 |---|---|---|
 | 0 | Toolchain (LLVM 20.1.8), 5 firmware assets, stock tests | done (local only, ignored by git) |
-| 1 | Admit `10de:2560` to the generic read-only probe + envelope; build probe | **done, needs 2 cold USB boots** |
-| 2 | Add this laptop's `nvgop` hash + laptop console/EDID/ownership guards to the generator | pending captures |
-| 3 | Generate local profile, 22 host jobs, build USB unlock package | pending |
-| 4 | One supervised unlock boot, benchmark, compatibility report | pending |
+| 1 | Admit `10de:2560` to the probe + envelope; build probe; 2 cold USB captures | **done** (DIAG00/DIAG01 in `research/profile/local/capture`) |
+| 2 | Generator + splitter-console topology (ConPlatformDxe / GraphicsConsoleDxe / ConSplitterDxe) | **done** (commit `b0b7b1b`) |
+| 3 | Local profile `LOCAL-256010de-3a8117aa-f8b2cab4`, 22 host jobs pass, USB package built & staged on F: | **done** |
+| 4 | One supervised unlock boot + benchmark + compatibility report | **pending (operator)** |
 
-## What this branch changes (vs upstream `main` 482596e)
+## What the captures showed (2026-12-17)
 
-- `internal-boot/boot/probe.c`: the generic probe's `ProbeEnvelope` deep-read identity list now includes `0x256010deU`.
-- `internal-boot/unlock/gpu-family.h`: GA106 admits the exact `10de:2560` + `0x1800` MiB tuple next to `10de:2504` + `0x3000`.
-- `research/profile/proven.json`: `256010de` added to `probe_device_ids`; GA106 `pci_memory` gains `"256010de": ["1800"]`, citing issue #144
-  (Dell G15 5511, same `10de:2560` / `0xb76000a1` / 6144 MiB, reported local clean unlock + Windows return + ~1.9x FP16/BF16 GEMM).
-- Tests updated: `test_family_admission.py`, `test_local_topology.py` (synthetic nvgop version for `2560` is `60010`), `test_gpu_families.py`, `test_probe_generic.c`.
-- The `nvgop` version/hash for this Lenovo VBIOS is **not known yet** — it is read by the probe in phase 1 and added in phase 2.
+- `seg=0 bus=1 dev=0 fun=0`, `cfg[1]=0x00100003` (IO+MEM on, BME off), class/rev `030000a1`, BAR0 `0xd0000000`, subsystem `3a8117aa`.
+- Cold state: chip `0xb76000a1` (GA106), memory `0x1800` (6144 MiB), `gfw=0x8b8f/0x3ff/0x10`, WPR2 0, PLM `0xffffff8f`, `SS0=0x05220014`, `SS1=0x7` (power-on state).
+- `PROM.BIN` sha256 `f8b2cab4…3e552`; `nvgop-ga1xx` version `0x6000a`, image `0x2be40`, `.text` sha256 `8924ba48…0b276` — the already-reviewed `6000a` hash (issue #102).
+- Two GOPs: pathful RTX child `0xb5650b18` (GOP/TextOut/EdidDiscovered) + pathless `ConsoleOutHandle` `0xb57c9598` with a **non-zero mirrored framebuffer**.
+- Active owners on the RTX child: TextOut `BY_DRIVER` = **ConPlatformDxe** (`51ccf399…`, 0x1b80, v0xa, Stop +0x880);
+  GOP `BY_DRIVER` = **GraphicsConsoleDxe** (`cccb0c28…`, 0x5e00, v0xa); ConsoleOut device (`d3b36f2c…`) `BY_DRIVER` + `BY_CHILD`→console = **ConSplitterDxe** (`408edcec…`, 0x8a20, v0xa).
+  No `BY_DRIVER` EDID owner (`GU_NO_EDID_DRIVER=1`).
+- On the second boot the Gfx and ConSplitter binding `Stop` pointers were both `0xc9a5dce4` (outside their images), while the first boot had normal in-image pointers: these two Stop offsets are not pinned (checkStop=0).
 
-Checks run: `python -I -m unittest discover -s research/profile -p "test_*.py"` (136 tests OK),
-`internal-boot/unlock/tests/test_gpu_families.py --clang <llvm>\clang.exe` (13 tests OK),
-`internal-boot/boot/test-diagnostic.ps1 -Clang <llvm>\clang.exe` (all probe host checks OK).
+## Commits on branch `laptop-2560-6gb`
 
-## Built probe
+- `3b9cd3e` probe: deep-read `10de:2560` in the generic probe.
+- `fb96d02` profile: admit the GA106 `2560` / `0x1800` MiB tuple.
+- `ab417d7` laptop: staging/collection helpers and notes.
+- `799fe09` profile: allow reviewed `nvgop 6000a` on the `2560` tuple (per-card `pci_nvgop`).
+- `b0b7b1b` headless: EDK2 ConSplitter console support (generator, prepare/release/policy, fixtures/mocks).
+- `d80aae0` laptop: absolute paths in README commands.
 
-`internal-boot/boot/build/probe-generic/BOOTX64.EFI` — 32,256 bytes,
-SHA-256 `2ab9235bedb6dc932cdcd2f65cfaa0612cfb2e91ebba2957758fc5e81c3e8a77`,
-bus mode `auto`, Windows ESP GUID pinned to `{3e6b4d10-ac6b-428c-950d-4344866d36b6}` (this machine's ESP).
-It is read-only: PCI config reads, 16 BAR0 register reads, 1 MiB PROM read + hash/dump, loaded-image dumps,
-then chain-loads Windows Boot Manager from the ESP. No GPU writes, no firmware variables.
+New defines emitted by `make-profile.py` for this topology: `GU_LOCAL_CONSOLE_SPLITTER 1`,
+`GU_CONSOLE_TEXT_FILE_INITIALIZER`, `GU_CONSOLE_GFX_FILE_INITIALIZER`,
+`GU_CONSOLE_SPLITTER_FILE_INITIALIZER`, `GU_CONSOLE_SPLITTER_PROTOCOL_INITIALIZER`,
+`GU_CONSOLE_SPLITTER_SIZE`, `GU_CONSOLE_SPLITTER_VERSION`; `GU_CONSOLE_GFX_STOP` is 0 (unpinned).
 
-Rebuild (the ESP GUID is this machine's; `Get-Partition | Where-Object IsSystem | Select Guid`):
+## Checks run
+
+- `python -I -m unittest discover -s research/profile -p "test_*.py"` — 136 tests OK.
+- `internal-boot/unlock/tests/test_gpu_families.py --clang <llvm>\clang.exe` — 13 tests OK.
+- `internal-boot/boot/test-diagnostic.ps1 -Clang <llvm>\clang.exe` — probe host checks OK.
+- `research/profile/check-compatibility.py research/profile/local/capture` — `candidate` (observations/images/prom pass).
+- `research/profile/test-profile.ps1 -Assets .\assets -Clang <llvm>\clang.exe` — **all 22 host jobs pass**; wrote `research/profile/local/test-results.json`.
+- Fixed-profile wrapper/handoff syntax builds for H610M / B660PLUS / B650M / B660M OK.
+
+## Rebuild the local profile and package
 
 ```powershell
 $llvm = 'C:\Users\feel\AppData\Local\Temp\opencode\tools\clang+llvm-20.1.8-x86_64-pc-windows-msvc\bin'
-powershell -NoProfile -ExecutionPolicy Bypass -File .\research\profile\build-probe.ps1 `
-  -WindowsEspGuid '{3e6b4d10-ac6b-428c-950d-4344866d36b6}' -Clang "$llvm\clang.exe" -LldLink "$llvm\lld-link.exe" -Python python
+$repo = 'C:\Users\feel\.t3\scratch\2026-12-17-https-github-com-windows-gpu-0747087d'
+cd $repo
+python -I research\profile\make-profile.py research\profile\local\capture research\profile\build\fwsec-locate.exe
+powershell -NoProfile -ExecutionPolicy Bypass -File .\research\profile\test-profile.ps1 -Assets .\assets -Clang "$llvm\clang.exe" -Python python
+powershell -NoProfile -ExecutionPolicy Bypass -File .\research\headless\build-usb.ps1 -WindowsEspGuid '{3e6b4d10-ac6b-428c-950d-4344866d36b6}' -HardwareProfile local -Clang "$llvm\clang.exe" -LldLink "$llvm\lld-link.exe" -Python python
 ```
 
-## What you (the operator) need to do
+`stage-usb.ps1 -Drive F -Assets .\assets` must run **elevated** on this machine: after the first reboot Windows
+hides the ESP-typed FAT32 partition (`GPUUNLOCK`, disk 2 partition 3, 1 GiB) from non-admin sessions
+(`Get-Volume` does not list it and `F:\` is access-denied), while the firmware still sees it as `USB HDD: GPUUNLOCK`.
 
-### Before the first boot
+## Unlock boot (phase 4, operator)
 
-1. **BitLocker**: in an elevated PowerShell run `manage-bde -status C:`. If protection is on, have the recovery key at hand and
-   suspend it across the capture boots: `Suspend-BitLocker -MountPoint "C:" -RebootCount 0` (and `Resume-BitLocker` when done).
-   (Secure Boot will be turned off, which changes the TPM measurements.)
-2. **BIOS**: disable Secure Boot (F2 at boot → Security → Secure Boot → Disabled). Keep UEFI boot, CSM/Legacy off.
-   **Do not change the graphics mode** (leave the laptop in the current discrete/dGPU mode, iGPU off) during captures and unlock boots.
-3. **USB stick**: a FAT32 stick, USB bus, not the system/boot disk, 64 MB+ free. (A small FAT32 partition on the USB HDD works too.)
-   Plug it in, note its drive letter (e.g. `E`), then:
+1. Secure Boot stays **off**; graphics mode stays discrete/dGPU-only. If BitLocker was suspended, keep it suspended
+   (`Suspend-BitLocker -MountPoint "C:" -RebootCount 0`) and keep the recovery key.
+2. **Full shutdown** (`shutdown /s /t 0`). Power on → **F12** → **USB HDD: GPUUNLOCK**.
+3. Expected sequence: "SINGLE RTX HEADLESS UNLOCK" banner (5 s Esc window) → read-only cold check → screen text stops
+   updating at `pre-release-cold-ss0` → console drivers detached, GPU display child + ConSplitter virtual console removed →
+   nvgop released + FLR/unlock → child autoloads (3 s Esc window) → Windows Boot Manager started directly, no reset.
+   The panel is dark/static during the unlock; Windows' NVIDIA driver re-initializes the display (~15–30 s).
+4. If the screen stops with `STOP` / nothing happens for > 1 min: hold power, power off, remove the stick and boot Windows
+   normally. Never retry in the same power session (the unlock is volatile; a full power cycle restores stock state).
+5. Back in Windows, copy the whole `RTX3090-UNLOCK` folder off the stick (elevated shell) before re-staging; logs:
+   - wrapper: `HLSnnnnnn.TXT` (prepare/release stages, `detach-*`, `verify-*`, `windows-*`)
+   - child: `AUTOnnnnnn\REPORT.TXT` (`FINAL status=… stage=… attempted=1 driver_release=1 clean=1`, selectors `SS0=88888888 SS1=8`).
+6. Measure stock vs unlocked with a cuBLAS/torch 4096 GEMM (FP16/BF16/TF32/FP32), e.g. the scripts in
+   `Dorlander/rtx3070-laptop-gpu-unlock` or `docs\BENCHMARK.en.md`.
 
-```powershell
-# Repo root: C:\Users\feel\.t3\scratch\2026-12-17-https-github-com-windows-gpu-0747087d
-# (`.\laptop\stage-probe.ps1` is relative to that folder; run `cd` there first, or use the absolute path.)
-& 'C:\Users\feel\.t3\scratch\2026-12-17-https-github-com-windows-gpu-0747087d\laptop\stage-probe.ps1' -Drive E
-```
+Expected on this GPU class (Dell G15 #144, same `10de:2560`): FP16/BF16 GEMM ≈ 1.9–2×, TF32 ≈ +68 %, FP32/bandwidth flat.
+This Legion's 130 W limit may cap the gain below 2×. Sleep/reboot reverts the unlock; the dGPU idle power-down (RTD3)
+can revert it too (keep-alive scripts exist in `Dorlander/rtx3070-laptop-gpu-unlock`).
 
-### Capture (twice, each after a FULL shutdown)
+## Known risks for the first boot (untested paths)
 
-4. Full shutdown: `shutdown /s /t 0` (not Restart — Fast Startup is already off: `HiberbootEnabled=0`).
-5. Power on, press the Lenovo boot-menu key (F12), choose the **USB UEFI** entry.
-   Expected: brief console text ("GPU console diagnostic only…"), progress, then Windows starts normally (or returns to the boot order).
-   The stick gets `RTX3090-UNLOCK\DIAG00.TXT`, `PROM.BIN`, `IMG00..nn.BIN`.
-6. Full shutdown again, boot the stick the same way once more → `DIAG01.TXT` (PROM/IMG are rewritten with the same content).
-   If a boot misses (no `capture-complete=1`), just do another full-shutdown boot; the probe picks the next free `DIAGnn.TXT`.
-7. Plug the stick back into Windows and run:
-
-```powershell
-& 'C:\Users\feel\.t3\scratch\2026-12-17-https-github-com-windows-gpu-0747087d\laptop\collect-captures.ps1' -Drive E
-```
-
-   This copies the complete `DIAGnn.TXT` files and the current `IMGnn.BIN` / `PROM.BIN` into `research/profile/local/capture/` (git-ignored).
-
-Then stop: phase 2 starts from those files.
-
-## Expected shape of phase 2 (from issue #144, the Dell G15 5511 with the same GPU)
-
-- The captured `nvgop` version + `.text` hash (e.g. `60010` or another `600xx`; the Dell was `6000d`) must be added to `proven.json`
-  and `firmware-profile`-style pins; `make-profile.py` currently only accepts five reviewed `nvgop` hashes.
-- The panel is driven by the target GPU, so the release path needs the target-console variant (the reviewed release detaches the
-  console GOP and expects the console elsewhere): `-AllowTargetConsole`-style allowance + direct `bootmgfw.efi` handoff, and a dead
-  console is expected after release.
-- Laptop firmware driver identities may differ from the reviewed ones: EDID owner (`BY_DRIVER` on `EdidDiscovered`, possibly a
-  version-16 driver with a non-MouseFile GUID), `BY_CHILD_CONTROLLER` edges from the single PciIo owner, pathful + pathless GOP
-  handles, and possibly a non-AMI console text/GOP driver GUID. Each is a guard in `make-profile.py` (`analyze`) to review against
-  the actual capture — do not relax blindly.
-- If the capture shows PCI `COMMAND` without memory decode (`cfg[1] & 2 == 0`) or `BME` set, the probe's deep read is refused
-  (inventory only). The Dell G15 had `COMMAND=0x0000`; this Lenovo probably has MEM on because `nvgop` drives the panel — the
-  DIAG tells. If it is 0, a reversible memory-decode pre-step (like #36/#219) is needed.
-
-## After the unlock works
-
-- Report with a compatibility issue (profile.json values, boot log, benchmark) — never the PROM or driver images.
-- Unlock is volatile: reboot/sleep reverts it; re-run the USB stick per boot; laptops can also lose it if the dGPU runtime-powers
-  down (RTD3), see the keep-alive scripts in Dorlander/rtx3070-laptop-gpu-unlock.
+- After `DisconnectController(RtxPci, nvgop)` Insyde's cascade may or may not remove the ConSplitter virtual console
+  exactly as modeled. The wrapper's `AmdOnly()` and the child's `GuHeadlessCheck()` for the splitter topology tolerate
+  the console disappearing, but if a console-related guard fails the log's stage names the gate (`verify-…`, `display`,
+  `console-prepare-preflight`, `headless-display-child-consumers-preflight`, `detach-nvidia-return`, …).
+- If the child refuses after the release (e.g. `display` stage), nothing was written to the GPU: power off and boot
+  Windows normally; the stick keeps the full log.
+- The collector script `laptop/collect-captures.ps1` cannot read `F:\` in a non-admin session (same hidden-ESP issue);
+  run it elevated or copy the folder from an elevated shell.
