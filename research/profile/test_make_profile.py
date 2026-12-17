@@ -53,9 +53,10 @@ def hexword(value):
 
 
 def rtx_gop(text):
-    """The unique physical GOP; an aggregate may also record a zero framebuffer."""
+    """The unique physical (pathful) GOP; a pathless console mirror or aggregate is not physical."""
     found = [m for m in re.finditer(r'^handle id=(0x[0-9a-f]+)\n(.*?)(?=^handle id=|^capture-complete=|\Z)', text, re.M | re.S)
-             if any(int(base,16) for base in re.findall(r'^gop framebuffer=0x([0-9a-f]+)',m[2],re.M))]
+             if any(int(base,16) for base in re.findall(r'^gop framebuffer=0x([0-9a-f]+)',m[2],re.M))
+             and re.search(r'^path-node raw=', m[2], re.M)]
     if len(found)!=1:
         raise AssertionError('Expected one physical GOP handle')
     return found[0]

@@ -31,6 +31,13 @@ static EFI_PCI_IO_PROTOCOL AmdPci,RtxPci;
 static EFI_DRIVER_BINDING_PROTOCOL OutBinding,GfxBinding;
 static EFI_LOADED_IMAGE_PROTOCOL OutImage,GfxImage;
 static UINT8 OutFilePath[24],GfxFilePath[24];
+#if GU_CONSOLE_SPLITTER
+static EFI_DRIVER_BINDING_PROTOCOL SplitBinding;
+static EFI_LOADED_IMAGE_PROTOCOL SplitImage;
+static UINT8 SplitFilePath[24];
+static EFI_GRAPHICS_OUTPUT_PROTOCOL ConsoleGop;
+static EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE ConsoleMode;
+#endif
 static UINT8 TestAmdPath[36],TestRtxPath[GU_RTX_DISPLAY_BYTES];
 static EFI_GUID Dummy={0x12345678,0,0,{0}};
 #ifdef GU_FULL_REPLAY_TEST
@@ -61,10 +68,16 @@ static EFI_STATUS EFIAPI Locate(EFI_LOCATE_SEARCH_TYPE search,EFI_GUID *g,VOID *
 #ifdef GU_HEADLESS_RESEARCH
     if(FullMode && PhaseForHeadlessTest()) {*n=0;*out=NULL;return EFI_NOT_FOUND;}
 #endif
+#if GU_CONSOLE_SPLITTER
+    /* Pathful RTX GOP plus the pathless ConSplitter virtual console GOP. */
+    *n=2;
+    *out=malloc(*n*sizeof(**out));(*out)[0]=Scenario==29?FX_Amd:FX_Rtx;(*out)[1]=Scenario==9?FX_Rtx:FX_Console;
+#else
     *n=Scenario==9?2:1;
     *out=malloc(*n*sizeof(**out));(*out)[0]=FX_Rtx;
     if(Scenario==29)(*out)[0]=FX_Amd;
     if(*n==2)(*out)[1]=FX_Rtx;
+#endif
     return EFI_SUCCESS;
 #else
     *n=Scenario==9?3:2;
@@ -112,6 +125,9 @@ static EFI_STATUS EFIAPI Handle(EFI_HANDLE h,EFI_GUID *g,VOID **out) {
   if(GuGuidEqual(g,&GopGuid)) {
     if(h==FX_Amd)*out=&AmdGop;
     if(h==FX_Rtx)*out=&RtxGop;
+#if GU_CONSOLE_SPLITTER
+    if(h==FX_Console)*out=&ConsoleGop;
+#endif
   } else if(GuGuidEqual(g,&PathGuid)) {
     if(h==FX_Amd)*out=TestAmdPath;
     if(h==FX_Rtx)*out=TestRtxPath;
@@ -119,15 +135,21 @@ static EFI_STATUS EFIAPI Handle(EFI_HANDLE h,EFI_GUID *g,VOID **out) {
     if(h==FX_AmdPci)*out=&AmdPci;
     if(h==FX_RtxPci)*out=&RtxPci;
   } else if(GuGuidEqual(g,&TextGuid)) {
-    if(h==FX_Amd || h==FX_Console || (h==FX_Rtx && Calls<2))*out=&Text;
+    if(h==FX_Amd || h==FX_Console || h==FX_Error || (h==FX_Rtx && Calls<2))*out=&Text;
   } else if(GuGuidEqual(g,&InputGuid)) {
     if(h==FX_Input)*out=&Keys;
   } else if(GuGuidEqual(g,&BindingGuid)) {
     if(h==FX_OutAgent)*out=&OutBinding;
     if(h==FX_GfxAgent)*out=&GfxBinding;
+#if GU_CONSOLE_SPLITTER
+    if(h==FX_SplitAgent)*out=&SplitBinding;
+#endif
   } else if(GuGuidEqual(g,&ImageGuid)) {
     if(h==FX_OutImage)*out=&OutImage;
     if(h==FX_GfxImage)*out=&GfxImage;
+#if GU_CONSOLE_SPLITTER
+    if(h==FX_SplitImage)*out=&SplitImage;
+#endif
   }
   return *out?EFI_SUCCESS:EFI_UNSUPPORTED;
 }
@@ -248,6 +270,14 @@ static EFI_STATUS Run(int scenario) {
   memcpy(OutFilePath,(UINT8[]){4,6,20,0},4);memcpy(OutFilePath+4,&OutFile,16);memcpy(OutFilePath+20,(UINT8[]){127,255,4,0},4);
   memcpy(GfxFilePath,(UINT8[]){4,6,20,0},4);memcpy(GfxFilePath+4,&GfxFile,16);memcpy(GfxFilePath+20,(UINT8[]){127,255,4,0},4);
   OutImage.FilePath=(VOID *)OutFilePath;GfxImage.FilePath=(VOID *)GfxFilePath;
+#if GU_CONSOLE_SPLITTER
+  ConsoleMode=RtxMode;ConsoleMode.Info=&RtxInfo;ConsoleGop.Mode=&ConsoleMode;
+  SplitBinding=OutBinding;SplitBinding.Version=GU_CONSOLE_SPLITTER_VERSION;SplitBinding.DriverBindingHandle=FX_SplitAgent;SplitBinding.ImageHandle=FX_SplitImage;
+  SplitBinding.Stop=(EFI_DRIVER_BINDING_STOP)(UINTN)0x300100;
+  SplitImage=(EFI_LOADED_IMAGE_PROTOCOL){0};SplitImage.ImageBase=(VOID *)0x300000;SplitImage.ImageSize=GU_CONSOLE_SPLITTER_SIZE;SplitImage.ImageCodeType=EfiBootServicesCode;
+  memcpy(SplitFilePath,(UINT8[]){4,6,20,0},4);memcpy(SplitFilePath+4,&SplitterFile,16);memcpy(SplitFilePath+20,(UINT8[]){127,255,4,0},4);
+  SplitImage.FilePath=(VOID *)SplitFilePath;
+#endif
   if(scenario==8)OutBinding.Version=0x11;
   t.BootServices=&bs;t.ConsoleOutHandle=FX_Console;t.StandardErrorHandle=FX_Error;t.ConsoleInHandle=FX_Input;
   t.ConOut=&Text;t.StdErr=&Text;t.ConIn=&Keys;

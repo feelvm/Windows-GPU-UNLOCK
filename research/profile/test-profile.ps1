@@ -85,6 +85,7 @@ try {
  # A firmware that binds no EDID driver (GU_NO_EDID_DRIVER) has no EDID consumer to replay.
  if($hw.NoEdidDriver){$fixtureArgs+='--no-edid-driver'}
  if($hw.ConsoleAggregate){$fixtureArgs+='--aggregate'}
+ if($hw.SplitterConsole){$fixtureArgs+='--splitter'}
  & $Python -I make-console-fixture.py (Join-Path $fx 'console/DIAG.TXT') @fixtureArgs
  if($LASTEXITCODE -ne 0){throw 'Replay fixture failed'}
  $d=@('-std=c11','-O1','-Wall','-Wextra','-Werror','-D_CRT_SECURE_NO_WARNINGS','-DGU_SINGLE_RTX_CONSOLE','-DGU_DIAGNOSTIC_ONLY','-DGU_CONSOLE_PREPARE','-I','../../deps/edk2/MdePkg/Include','-I','../../deps/edk2/MdePkg/Include/X64')

@@ -18,6 +18,9 @@ if amd_retained and single:
 aggregate = '--aggregate' in sys.argv[2:]
 if aggregate and not single:
     raise ValueError('--aggregate requires --single-rtx')
+splitter = '--splitter' in sys.argv[2:]
+if splitter and (aggregate or not single):
+    raise ValueError('--splitter requires --single-rtx without --aggregate')
 def option(name, default):
     """--name=value override; defaults are the original B650M/3090 FE capture."""
     for arg in sys.argv[2:]:
@@ -61,6 +64,8 @@ if aggregate and no_edid_driver:
     raise ValueError('Aggregate replay requires an EDID driver')
 if no_edid_driver and not single:
     raise ValueError('--no-edid-driver is only for the single-RTX console replay')
+if splitter and not no_edid_driver:
+    raise ValueError('--splitter requires --no-edid-driver (ConSplitter console binds no EDID driver)')
 EDID_DISCOVERED = '1c0c34f6-d380-41fa-a049-8ad06c1a66aa'
 if no_edid_driver and any(str(e[3]) == EDID_DISCOVERED for e in edges):
     raise ValueError('--no-edid-driver was given but the graph has an active EdidDiscovered owner')
@@ -70,7 +75,8 @@ roles = {
     # code that test_r2.c includes still names this handle, so give it an ordinal that exists in
     # no graph block; the single-RTX scenarios never reach it.
     'AmdPci': len(blocks) + 1 if no_igpu else one(lambda b: f'pci config-dwords={amd_id}' in b),
-    'Rtx': one(lambda b: f'gop framebuffer={rtx_fb}' in b),
+    # A ConSplitter console mirror carries the same framebuffer string; the RTX GOP is the pathful one.
+    'Rtx': one(lambda b: f'gop framebuffer={rtx_fb}' in b and re.search(r'^path-node raw=', b, re.M)),
     'Amd': 0 if single else one(lambda b: 'gop framebuffer=0x000000fce0000000' in b),
 }
 if single or amd_retained:
@@ -128,6 +134,15 @@ for role, protocol, controller in [
 console = re.search(r'console out=(0x[0-9a-f]+) error=(0x[0-9a-f]+) input=(0x[0-9a-f]+)', text)
 for role, value in zip(['Console', 'Error', 'Input'], console.groups()):
     roles[role] = indices[hex(int(value, 16))]
+if splitter:
+    # EDK2 ConSplitter console: ConSplitterDxe owns the ConsoleOut device of the RTX child.
+    records = [e for e in edges if e[0] == roles['Rtx'] and str(e[3]) == profile.CONSOLE_OUT_DEVICE and e[4] == 16]
+    child = [e for e in edges if e[0] == roles['Rtx'] and str(e[3]) == profile.CONSOLE_OUT_DEVICE and e[4] == 8 and e[2] == roles['Console']]
+    if len(records) != 1 or len(child) != 1 or child[0][1] != records[0][1]:
+        raise ValueError('Expected the unique ConSplitter ConsoleOut owner and child link')
+    roles['SplitAgent'] = records[0][1]
+    block = blocks[next(h for h, i in indices.items() if i == roles['SplitAgent'])]
+    roles['SplitImage'] = indices[hex(int(re.search(r'driver image=(0x[0-9a-f]+)', block)[1], 16))]
 lines = [f'/* Local diagnostic sha256 {hashlib.sha256(raw).hexdigest()} */', f'#define FX_HANDLES {len(blocks)}',
          f'#define FX_NO_EDID_DRIVER {1 if no_edid_driver else 0}',
          f'#define FX_EXTRA_DISPLAY_CHILD {1 if roles.get("EdidChild") else 0}']

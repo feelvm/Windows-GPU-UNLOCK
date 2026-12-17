@@ -63,6 +63,14 @@ GFX_FILE = '43e7abdd-e352-4cfb-a230-4cdc1d350e5c'
 MOUSE_FILE = 'c7a7030c-c3d8-45ee-bed9-5d9e76762953'
 COMBO_FILE = '55987e62-1df6-41d1-9062-334fcac3e54d'
 NVGOP_NAME = 'nvgop-ga1xx'
+# EDK2/Insyde ConSplitter console (RTX 3060 Laptop capture, 2026-12-17): the GPU's
+# GOP child is a ConsoleOut device; ConPlatformDxe opens its TextOut, the
+# GraphicsConsoleDxe driver owns its GOP, and ConSplitterDxe creates the
+# pathless system ConsoleOutHandle (non-zero mirrored framebuffer) from it.
+CONSOLE_OUT_DEVICE = 'd3b36f2c-d551-11d4-9a46-0090273fc14d'
+SPLITTER_FILE = '408edcec-cf6d-477c-a5a8-b4844e3de281'
+CONPLATFORM_FILE = '51ccf399-4fdf-4e55-a45b-e123f84d456a'
+GRAPHICS_CONSOLE_FILE = 'cccb0c28-4b24-11d5-9a5a-0090273fc14d'
 # full-release.c Profile(): hashed code ranges start at these RVAs.
 EDID_TEXT_RVA = 0x1000
 NVGOP_TEXT_RVA = 0x280
@@ -189,14 +197,22 @@ def sole_driver(blocks, handle, protocol):
     return owners[0][0]
 
 
-def binding_for(bindings, agent):
+def binding_for(bindings, agent, check_stop=True):
     recs = [b for b in bindings if b['handle'] == agent]
     if len(recs) != 1:
         fail(f'expected one binding record for agent {agent:#x}, found {len(recs)}')
     b = recs[0]
-    if 'base' not in b or 'size' not in b or not b['base'] <= b['stop'] < b['base'] + b['size']:
+    if 'base' not in b or 'size' not in b or (check_stop and not b['base'] <= b['stop'] < b['base'] + b['size']):
         fail(f'binding {agent:#x} stop is outside its image')
     return b
+
+
+def guid_initializer(text):
+    """C initializer for an EFI_GUID, e.g. {0x51ccf399,0x4fdf,0x4e55,{0x45,...}}."""
+    u = uuid.UUID(text)
+    data = u.bytes
+    return '{0x%08x,0x%04x,0x%04x,{0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x}}' % (
+        u.time_low, u.time_mid, u.time_hi_version, *data[8:])
 
 
 def gpu_display_path(path):
@@ -293,6 +309,65 @@ def aggregate_roles(text, blocks, pci, primary, bindings):
     return {'aggregate': agg, 'primary': primary, 'console': console, 'roles': roles,
             'children': [primary] + sorted((child for child in children if child != primary),
                                           key=lambda child: path_of(blocks[child]['raw']))}
+
+
+def splitter_roles(text, blocks, pci, primary, bindings):
+    """EDK2 ConSplitter console: pathful RTX GOP child plus a pathless mirrored console GOP.
+
+    Returns capture-local handles only. ConPlatformDxe opens the RTX child TextOut
+    BY_DRIVER, GraphicsConsoleDxe opens its GOP BY_DRIVER, and ConSplitterDxe opens
+    the ConsoleOut device BY_DRIVER and makes the pathless system console its
+    BY_CHILD_CONTROLLER child. No EDID driver is bound to the display child.
+    """
+    others = [h for h, block in blocks.items() if GOP in block['protocols'] and h != primary]
+    if len(others) != 1:
+        fail('splitter console requires exactly one additional GOP')
+    console_gop = others[0]
+    raw = blocks[console_gop]['raw']
+    framebuffers = re.findall(r'^gop framebuffer=0x([0-9a-f]+) bytes=0x([0-9a-f]+) .*$', raw, re.M)
+    if PATH in blocks[console_gop]['protocols'] or path_of(raw) is not None or len(framebuffers) != 1 or \
+            not all(int(value, 16) for value in framebuffers[0]):
+        fail('splitter console GOP must be pathless with one non-zero framebuffer record')
+    consoles = re.findall(r'^console out=0x([0-9a-f]+) error=0x([0-9a-f]+) input=0x([0-9a-f]+)$', text, re.M)
+    if len(consoles) != 1:
+        fail('splitter console requires exactly one console handle snapshot')
+    console, error, input_handle = (int(value, 16) for value in consoles[0])
+    if any(handle not in blocks for handle in (console, error, input_handle)) or console != console_gop or \
+            TEXT_OUT not in blocks[console]['protocols'] or TEXT_OUT not in blocks[error]['protocols'] or \
+            TEXT_IN not in blocks[input_handle]['protocols']:
+        fail('splitter console handles must resolve to recorded text interfaces')
+    nv = sole_driver(blocks, pci, PCI_IO)
+    active = [edge for edge in blocks[primary]['edges'] if edge[3] not in (1, 2, 4)]
+    if [agent for p, agent, ctrl, attrs, count in active if p == EDID_DISCOVERED and attrs == BY_DRIVER and ctrl == primary]:
+        fail('edid: splitter console capture must not bind a BY_DRIVER EDID owner')
+    # Other active EdidDiscovered openers are judged by the shared no-EDID check in analyze().
+    active = [edge for edge in active if edge[0] != EDID_DISCOVERED]
+    def only(protocol, attributes, controller):
+        rows = [agent for p, agent, ctrl, attrs, count in active
+                if p == protocol and attrs == attributes and ctrl == controller and count == 1]
+        return rows[0] if len(rows) == 1 else None
+    out = only(TEXT_OUT, BY_DRIVER, primary)
+    gfx = only(GOP, BY_DRIVER, primary)
+    split = only(CONSOLE_OUT_DEVICE, BY_DRIVER, primary)
+    child = only(CONSOLE_OUT_DEVICE, BY_CHILD_CONTROLLER, console)
+    if len(active) != 4 or None in (out, gfx, split, child) or split != child or len({out, gfx, split, nv}) != 4:
+        fail('splitter console ownership graph is outside the reviewed model')
+    for protocol, agent, controller, attributes, count in active:
+        if protocol not in (TEXT_OUT, GOP, CONSOLE_OUT_DEVICE) or count != 1:
+            fail('splitter console has an unexpected RTX consumer')
+    pci_active = {(p, a, c, attrs, count) for p, a, c, attrs, count in blocks[pci]['edges'] if attrs not in (1, 2, 4)}
+    if pci_active != {(PCI_IO, nv, pci, BY_DRIVER, 1), (PATH, nv, primary, BY_CHILD_CONTROLLER, 1)}:
+        fail('splitter console GPU ownership is outside the reviewed model')
+    expected = {'out': ('guid', CONPLATFORM_FILE), 'gfx': ('guid', GRAPHICS_CONSOLE_FILE),
+                'split': ('guid', SPLITTER_FILE), 'nvgop': ('name', NVGOP_NAME)}
+    for role, agent in (('out', out), ('gfx', gfx), ('split', split), ('nvgop', nv)):
+        driver = binding_for(bindings, agent, check_stop=role == 'out')
+        if driver['file'] != expected[role] or driver.get('code-type') != EFI_BOOT_SERVICES_CODE:
+            fail(f'splitter console {role} driver identity is outside the reviewed model')
+    if binding_for(bindings, nv)['image'] != nv:
+        fail('splitter console nvgop runtime image/binding identity is inconsistent')
+    return {'console': console, 'console_gop': console_gop,
+            'roles': {'out': out, 'gfx': gfx, 'split': split, 'nvgop': nv}}
 
 
 def pe_sections(image):
@@ -544,7 +619,21 @@ def analyze(diag, image_dir, envelope):
     fb = re.search(r'^gop framebuffer=0x([0-9a-f]+) ', blocks[rtx]['raw'], re.M)
     if not fb:
         fail('RTX GOP has no framebuffer record')
-    topology = aggregate_roles(text, blocks, rtx_pci, rtx, bindings) if len(all_gops) > 1 else None
+    splitter = None
+    topology = None
+    if len(all_gops) > 1:
+        # A pathless second GOP that IS the system ConsoleOutHandle with a non-zero
+        # mirrored framebuffer is the EDK2/Insyde ConSplitter console; otherwise the
+        # reviewed AMI aggregate ownership graph is required.
+        consoles = re.findall(r'^console out=0x([0-9a-f]+) error=0x([0-9a-f]+) input=0x([0-9a-f]+)$', text, re.M)
+        extra_gops = [h for h in all_gops if h != rtx]
+        mirrored = (re.findall(r'^gop framebuffer=0x([0-9a-f]+) bytes=0x([0-9a-f]+) ', blocks[extra_gops[0]]['raw'], re.M)
+                    if len(extra_gops) == 1 else [])
+        if len(consoles) == 1 and len(extra_gops) == 1 and int(consoles[0][0], 16) == extra_gops[0] and \
+                len(mirrored) == 1 and all(int(value, 16) for value in mirrored[0]):
+            splitter = splitter_roles(text, blocks, rtx_pci, rtx, bindings)
+        else:
+            topology = aggregate_roles(text, blocks, rtx_pci, rtx, bindings)
     # Non-aggregate console: ConOut names the RTX GOP itself, not a splitter or a second device.
     # Aggregate uses the same table/interfaces/ownership contract as the runtime;
     # NVRAM ConOut is not used by prepare/release and is not guessed here.
@@ -592,20 +681,26 @@ def analyze(diag, image_dir, envelope):
     console_source = topology['aggregate'] if topology else rtx
     roles = {
         'out': binding_for(bindings, sole_driver(blocks, console_source, TEXT_OUT)),
-        'gfx': binding_for(bindings, sole_driver(blocks, console_source, GOP)),
+        'gfx': binding_for(bindings, sole_driver(blocks, console_source, GOP), check_stop=splitter is None),
         'nvgop': binding_for(bindings, sole_driver(blocks, rtx_pci, PCI_IO)),
     }
-    expect = {'out': ('guid', OUT_FILE), 'gfx': ('guid', GFX_FILE), 'nvgop': ('name', NVGOP_NAME)}
+    expect = ({'out': ('guid', CONPLATFORM_FILE), 'gfx': ('guid', GRAPHICS_CONSOLE_FILE), 'nvgop': ('name', NVGOP_NAME)}
+              if splitter else {'out': ('guid', OUT_FILE), 'gfx': ('guid', GFX_FILE), 'nvgop': ('name', NVGOP_NAME)})
     if not no_edid_driver:
         roles['edid'] = binding_for(bindings, sole_driver(blocks, rtx, EDID_DISCOVERED))
         expect['edid'] = ('guid', MOUSE_FILE)
     if topology:
         roles['combo'] = binding_for(bindings, topology['roles']['combo'])
         expect['combo'] = ('guid', COMBO_FILE)
+    if splitter:
+        # ConSplitterDxe's binding Stop pointer is firmware-repointed between boots
+        # (0xc9a5dce4 on the second capture), so only its GUID/size/version are pinned.
+        roles['split'] = binding_for(bindings, splitter['roles']['split'], check_stop=False)
+        expect['split'] = ('guid', SPLITTER_FILE)
     for role, rec in roles.items():
         if rec['file'] != expect[role]:
             fail(f'{role}: image file {rec["file"]} is not the reviewed AMI/NVIDIA driver {expect[role]}')
-    for role in ('out', 'gfx', *(['combo'] if topology else [])):
+    for role in ('out', 'gfx', *(['combo'] if topology else []), *(['split'] if splitter else [])):
         if roles[role]['code-type'] != EFI_BOOT_SERVICES_CODE:
             fail(f'{role}: not boot-services code')
     edid, nv = roles.get('edid'), roles['nvgop']
@@ -615,6 +710,9 @@ def analyze(diag, image_dir, envelope):
         fail('nvgop driver does not match full-release.c Profile() shape')
 
     off = lambda r: r['stop'] - r['base']
+    # GraphicsConsoleDxe's binding Stop pointer is firmware-repointed on the ConSplitter
+    # console (observed outside its own image on the second boot); pin no offset there.
+    gfx_stop = 0 if splitter else off(roles['gfx'])
     defines = [
         ('GU_BOARD_ID', f'0x{board:08x}U'),
         ('GU_BOARD_SUBSYSTEM', f'0x{subsystem:08x}U'),
@@ -636,7 +734,7 @@ def analyze(diag, image_dir, envelope):
         ('GU_CONSOLE_TEXT_STOP', f'0x{off(roles["out"]):x}U'),
         ('GU_CONSOLE_TEXT_VERSION', f'0x{roles["out"]["version"]:x}U'),
         ('GU_CONSOLE_GFX_SIZE', f'0x{roles["gfx"]["size"]:x}U'),
-        ('GU_CONSOLE_GFX_STOP', f'0x{off(roles["gfx"]):x}U'),
+        ('GU_CONSOLE_GFX_STOP', f'0x{gfx_stop:x}U'),
         ('GU_CONSOLE_GFX_VERSION', f'0x{roles["gfx"]["version"]:x}U'),
     ] + ([('GU_EDID_IMAGE_SIZE', f'0x{edid["size"]:x}U'), ('GU_EDID_STOP', f'0x{off(edid):x}U')] if edid else []) + [
         ('GU_NVGOP_VERSION', f'0x{nv["version"]:x}U'),
@@ -648,11 +746,23 @@ def analyze(diag, image_dir, envelope):
         defines += [('GU_COMBO_SIZE', f'0x{combo["size"]:x}U'),
                     ('GU_COMBO_STOP', f'0x{off(combo):x}U'),
                     ('GU_COMBO_VERSION', f'0x{combo["version"]:x}U')]
+    if splitter:
+        split = roles['split']
+        defines += [
+            ('GU_LOCAL_CONSOLE_SPLITTER', '1'),
+            ('GU_CONSOLE_TEXT_FILE_INITIALIZER', guid_initializer(CONPLATFORM_FILE)),
+            ('GU_CONSOLE_GFX_FILE_INITIALIZER', guid_initializer(GRAPHICS_CONSOLE_FILE)),
+            ('GU_CONSOLE_SPLITTER_FILE_INITIALIZER', guid_initializer(SPLITTER_FILE)),
+            ('GU_CONSOLE_SPLITTER_PROTOCOL_INITIALIZER', guid_initializer(CONSOLE_OUT_DEVICE)),
+            ('GU_CONSOLE_SPLITTER_SIZE', f'0x{split["size"]:x}U'),
+            ('GU_CONSOLE_SPLITTER_VERSION', f'0x{split["version"]:x}U'),
+        ]
     result = {
         'capture': diag.name, 'capture_sha256': hashlib.sha256(raw).hexdigest(),
         'config': words, 'prom_sha256': prom[1], 'igpu_id': None if igpu is None else f'{igpu:08x}', 'rtx_fb': f'0x{fb[1]}',
         'no_edid_driver': no_edid_driver, 'segment': segment,
-        'aggregate': topology is not None, 'child_count': len(children), 'child_paths': child_paths,
+        'aggregate': topology is not None, 'splitter': splitter is not None,
+        'child_count': len(children), 'child_paths': child_paths,
         'cold_line': f'cold state: chip={gu_hex(chip)} plm={gu_hex(plm)} gfw={gu_hex(g1)}/{gu_hex(g2)}/{gu_hex(g3)} '
                      f'WPR2_HI={gu_hex(wpr2)} SS0={gu_hex(ss0)} SS1={gu_hex(ss1)}',
         'observed_line': f'cold observed: chip={gu_hex(chip)} memory={gu_hex(memory)} SS0={gu_hex(ss0)} SS1={gu_hex(ss1)}',
@@ -745,7 +855,7 @@ def generate(capture_dir, locator, envelope):
         'Format': 1, 'GeneratorVersion': GENERATOR_VERSION, 'ProfileName': name,
         'HeaderSha256': hashlib.sha256(text.encode()).hexdigest(), 'PromSha256': latest['prom_sha256'],
         'Captures': sources, 'Replay': {'Capture': latest['capture'], 'RtxId': board, 'IgpuId': latest['igpu_id'], 'RtxFramebuffer': latest['rtx_fb'],
-                   'NoEdidDriver': latest['no_edid_driver'], 'Aggregate': latest['aggregate'], 'ChildCount': latest['child_count'],
+                   'NoEdidDriver': latest['no_edid_driver'], 'Aggregate': latest['aggregate'], 'Splitter': latest['splitter'], 'ChildCount': latest['child_count'],
                    'Segment': latest['segment']},
         'Fwsec': fw, 'Code': latest['code'], 'HardwareTested': False,
         'Fixtures': {k: hashlib.sha256(v).hexdigest() for k, v in fixtures.items()},

@@ -55,6 +55,9 @@ typedef struct {
 } GRAPH;
 typedef struct {
   EFI_HANDLE Amd,Rtx,AmdPci,RtxPci,Console,Input,Error,OutAgent,GfxAgent;
+#if GU_CONSOLE_SPLITTER
+  EFI_HANDLE SplitAgent;
+#endif
 #if GU_CONSOLE_AGGREGATE
   EFI_HANDLE NvAgent,NvChildAgent,EdidAgent,ComboAgent,Agg;
   EFI_HANDLE AggCandidate,AggDriver;
@@ -88,8 +91,18 @@ static EFI_GUID PciGuid=EFI_PCI_IO_PROTOCOL_GUID,PathGuid=EFI_DEVICE_PATH_PROTOC
 static EFI_GUID GopGuid=EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID,TextGuid=EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL_GUID;
 static EFI_GUID InputGuid=EFI_SIMPLE_TEXT_INPUT_PROTOCOL_GUID;
 static EFI_GUID BindingGuid=EFI_DRIVER_BINDING_PROTOCOL_GUID,ImageGuid=EFI_LOADED_IMAGE_PROTOCOL_GUID;
+#ifdef GU_CONSOLE_TEXT_FILE_INITIALIZER
+/* LOCAL ConSplitter console: the captured firmware driver identities, never the AMI pair. */
+static const EFI_GUID OutFile=GU_CONSOLE_TEXT_FILE_INITIALIZER;
+static const EFI_GUID GfxFile=GU_CONSOLE_GFX_FILE_INITIALIZER;
+#if GU_CONSOLE_SPLITTER
+static const EFI_GUID SplitterFile=GU_CONSOLE_SPLITTER_FILE_INITIALIZER;
+static const EFI_GUID ConsoleOutDevGuid=GU_CONSOLE_SPLITTER_PROTOCOL_INITIALIZER;
+#endif
+#else
 static const EFI_GUID OutFile={0x628a497d,0x2bf6,0x4264,{0x87,0x41,0x06,0x9d,0xbd,0x33,0x99,0xd6}};
 static const EFI_GUID GfxFile={0x43e7abdd,0xe352,0x4cfb,{0xa2,0x30,0x4c,0xdc,0x1d,0x35,0x0e,0x5c}};
+#endif
 #if GU_CONSOLE_AGGREGATE
 static EFI_GUID EdidFoundGuid=EFI_EDID_DISCOVERED_PROTOCOL_GUID;
 static const EFI_GUID EdidFile={0xc7a7030c,0xc3d8,0x45ee,{0xbe,0xd9,0x5d,0x9e,0x76,0x76,0x29,0x53}};
@@ -262,7 +275,13 @@ static EFI_STATUS Displays(EFI_SYSTEM_TABLE *t,PLAN *p,BOOLEAN first) {
       continue;
     }
 #else
-    if((ps==EFI_UNSUPPORTED || ps==EFI_NOT_FOUND) && !path && handles[i]==t->ConsoleOutHandle && !gop->Mode->FrameBufferBase && !gop->Mode->FrameBufferSize)continue;
+    if((ps==EFI_UNSUPPORTED || ps==EFI_NOT_FOUND) && !path && handles[i]==t->ConsoleOutHandle
+#if GU_CONSOLE_SPLITTER
+       /* EDK2 ConSplitter: the pathless virtual console GOP mirrors the physical framebuffer. */
+#else
+       && !gop->Mode->FrameBufferBase && !gop->Mode->FrameBufferSize
+#endif
+       )continue;
 #endif
     if(ps!=EFI_SUCCESS || !path){s=EFI_UNSUPPORTED;break;}
     EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE *m=gop->Mode;
@@ -543,6 +562,9 @@ static EFI_STATUS Consumers(EFI_SYSTEM_TABLE *t,PLAN *p,const GRAPH *g) {
 #else
 static EFI_STATUS Consumers(EFI_SYSTEM_TABLE *t,PLAN *p,const GRAPH *g) {
   UINTN out=0,child=0,gfx=0;
+#if GU_CONSOLE_SPLITTER
+  UINTN split=0,splitChild=0;EFI_HANDLE splitChildAgent=NULL;
+#endif
   for(UINTN i=0;i<g->Count;i++) {
     const EDGE *e=&g->Edges[i];
     if(e->Handle!=p->Rtx)continue;
@@ -554,9 +576,23 @@ static EFI_STATUS Consumers(EFI_SYSTEM_TABLE *t,PLAN *p,const GRAPH *g) {
     } else if(GuGuidEqual(&e->Protocol,&GopGuid)) {
       if(e->Count!=1 || e->Attributes!=EFI_OPEN_PROTOCOL_BY_DRIVER || e->Controller!=p->Rtx)return EFI_ACCESS_DENIED;
       p->GfxAgent=e->Agent;gfx++;
-    }
+#if GU_CONSOLE_SPLITTER
+    } else if(GuGuidEqual(&e->Protocol,&ConsoleOutDevGuid)) {
+      if(e->Count!=1)return EFI_ACCESS_DENIED;
+      if(e->Attributes==EFI_OPEN_PROTOCOL_BY_DRIVER && e->Controller==p->Rtx){p->SplitAgent=e->Agent;split++;}
+      else if(e->Attributes==EFI_OPEN_PROTOCOL_BY_CHILD_CONTROLLER && e->Controller==t->ConsoleOutHandle){splitChildAgent=e->Agent;splitChild++;}
+      else return EFI_ACCESS_DENIED;
+#endif
+    } else return EFI_ACCESS_DENIED;
   }
+#if GU_CONSOLE_SPLITTER
+  /* ConSplitterDxe creates the virtual ConsoleOutHandle; the detach stages below only
+   * remove the ConPlatformDxe TextOut and GraphicsConsoleDxe GOP edges from the child. */
+  if(out!=1 || child!=0 || gfx!=1 || split!=1 || splitChild!=1 || splitChildAgent!=p->SplitAgent ||
+     p->OutAgent==p->GfxAgent || p->SplitAgent==p->OutAgent || p->SplitAgent==p->GfxAgent)return EFI_ACCESS_DENIED;
+#else
   if(out!=1 || child!=1 || gfx!=1 || p->OutAgent==p->GfxAgent)return EFI_ACCESS_DENIED;
+#endif
   /* Each target binding may own other controllers, but its only RTX child
    * relationships must be exactly the reviewed TextOut/GOP edges above. */
   for(UINTN i=0;i<g->Count;i++) {
@@ -583,7 +619,18 @@ static EFI_STATUS Consumers(EFI_SYSTEM_TABLE *t,PLAN *p,const GRAPH *g) {
   if(amdOut!=1 || amdChild!=1 || amdGfx!=1)return EFI_ACCESS_DENIED;
 #endif
   EFI_STATUS s=Driver(t->BootServices,p->OutAgent,&OutFile,GU_CONSOLE_TEXT_SIZE,GU_CONSOLE_TEXT_STOP,GU_CONSOLE_TEXT_VERSION,EfiBootServicesCode,1);
-  if(s==EFI_SUCCESS)s=Driver(t->BootServices,p->GfxAgent,&GfxFile,GU_CONSOLE_GFX_SIZE,GU_CONSOLE_GFX_STOP,GU_CONSOLE_GFX_VERSION,EfiBootServicesCode,1);
+  if(s==EFI_SUCCESS)s=Driver(t->BootServices,p->GfxAgent,&GfxFile,GU_CONSOLE_GFX_SIZE,GU_CONSOLE_GFX_STOP,GU_CONSOLE_GFX_VERSION,EfiBootServicesCode,
+#if GU_CONSOLE_SPLITTER
+    0
+#else
+    1
+#endif
+    );
+#if GU_CONSOLE_SPLITTER
+  /* ConSplitterDxe: file GUID, image size and version are pinned; its Stop pointer is
+   * firmware-repointed between boots (observed outside its own image). */
+  if(s==EFI_SUCCESS)s=Driver(t->BootServices,p->SplitAgent,&SplitterFile,GU_CONSOLE_SPLITTER_SIZE,0,GU_CONSOLE_SPLITTER_VERSION,EfiBootServicesCode,0);
+#endif
   return s;
 }
 #endif
@@ -681,7 +728,13 @@ EFI_STATUS GuPrepareConsole(EFI_SYSTEM_TABLE *t,GU_PREPARE_LOG log,VOID *context
 #endif
     if(s==EFI_SUCCESS)s=Snapshot(bs,&current);
     if(s==EFI_SUCCESS && !ExpectedGraph(&p,&original,&current,stage-1))s=EFI_NOT_READY;
-    if(s==EFI_SUCCESS)s=Driver(bs,stage==1?p.OutAgent:p.GfxAgent,stage==1?&OutFile:&GfxFile,stage==1?GU_CONSOLE_TEXT_SIZE:GU_CONSOLE_GFX_SIZE,stage==1?GU_CONSOLE_TEXT_STOP:GU_CONSOLE_GFX_STOP,GU_CONSOLE_TEXT_VERSION,EfiBootServicesCode,1);
+    if(s==EFI_SUCCESS)s=Driver(bs,stage==1?p.OutAgent:p.GfxAgent,stage==1?&OutFile:&GfxFile,stage==1?GU_CONSOLE_TEXT_SIZE:GU_CONSOLE_GFX_SIZE,stage==1?GU_CONSOLE_TEXT_STOP:GU_CONSOLE_GFX_STOP,stage==1?GU_CONSOLE_TEXT_VERSION:GU_CONSOLE_GFX_VERSION,EfiBootServicesCode,
+#if GU_CONSOLE_SPLITTER
+      stage==1
+#else
+      1
+#endif
+      );
 #ifdef GU_RELEASE_PARENT_AUDIT
     ReleaseAudit.Restore(old);
 #else
@@ -760,7 +813,16 @@ EFI_STATUS GuVerifyPreparedConsole(EFI_SYSTEM_TABLE *t) {
 #endif
 #else
   if(s==EFI_SUCCESS)s=Driver(t->BootServices,p->OutAgent,&OutFile,GU_CONSOLE_TEXT_SIZE,GU_CONSOLE_TEXT_STOP,GU_CONSOLE_TEXT_VERSION,EfiBootServicesCode,1);
-  if(s==EFI_SUCCESS)s=Driver(t->BootServices,p->GfxAgent,&GfxFile,GU_CONSOLE_GFX_SIZE,GU_CONSOLE_GFX_STOP,GU_CONSOLE_GFX_VERSION,EfiBootServicesCode,1);
+  if(s==EFI_SUCCESS)s=Driver(t->BootServices,p->GfxAgent,&GfxFile,GU_CONSOLE_GFX_SIZE,GU_CONSOLE_GFX_STOP,GU_CONSOLE_GFX_VERSION,EfiBootServicesCode,
+#if GU_CONSOLE_SPLITTER
+    0
+#else
+    1
+#endif
+    );
+#if GU_CONSOLE_SPLITTER
+  if(s==EFI_SUCCESS)s=Driver(t->BootServices,p->SplitAgent,&SplitterFile,GU_CONSOLE_SPLITTER_SIZE,0,GU_CONSOLE_SPLITTER_VERSION,EfiBootServicesCode,0);
+#endif
   EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *text=NULL;
   if(s==EFI_SUCCESS) {
     EFI_STATUS absent=Interface(t->BootServices,p->Rtx,&TextGuid,(VOID **)&text);

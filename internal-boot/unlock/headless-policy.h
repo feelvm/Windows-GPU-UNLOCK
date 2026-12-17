@@ -69,26 +69,48 @@ static BOOLEAN GuHeadlessCheckInner(VOID) {
   EFI_SYSTEM_TABLE *t=GuHeadless.table;EFI_BOOT_SERVICES *bs=Gu.bs;
   EFI_GUID text=EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL_GUID,input=EFI_SIMPLE_TEXT_INPUT_PROTOCOL_GUID;
   EFI_GUID gop=EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID,path=EFI_DEVICE_PATH_PROTOCOL_GUID;
+#if GU_CONSOLE_SPLITTER
+  (void)text; /* Only the input console is resolved for the ConSplitter topology. */
+#endif
   if(!t || !bs || !bs->RaiseTPL || !bs->RestoreTPL || !bs->LocateHandleBuffer || !bs->HandleProtocol ||
      !bs->ProtocolsPerHandle || !bs->OpenProtocolInformation || !bs->FreePool || !t->ConOut || !t->StdErr || !t->ConIn ||
      !t->ConsoleOutHandle || !t->StandardErrorHandle || !t->ConsoleInHandle || !t->ConIn->Reset || !t->ConIn->ReadKeyStroke || !t->ConIn->WaitForKey)return FALSE;
+#if GU_CONSOLE_SPLITTER
+  /* ConSplitter console: releasing the NVIDIA driver removes the GPU display child and the
+   * virtual console created from it, so only the independent input console is compared. */
+  if(GuHeadless.ready && (t->ConsoleInHandle!=GuHeadless.in || t->ConIn!=GuHeadless.input ||
+     !GuHeadlessBytes(t->ConIn,&GuHeadless.inputCopy,sizeof(*t->ConIn))))return FALSE;
+#else
   if(GuHeadless.ready && (t->ConsoleOutHandle!=GuHeadless.out || t->ConsoleInHandle!=GuHeadless.in || t->StandardErrorHandle!=GuHeadless.err ||
      t->ConOut!=GuHeadless.output || t->StdErr!=GuHeadless.error || t->ConIn!=GuHeadless.input ||
      !GuHeadlessBytes(t->ConOut,&GuHeadless.outputCopy,sizeof(*t->ConOut)) || !GuHeadlessBytes(t->StdErr,&GuHeadless.errorCopy,sizeof(*t->StdErr)) ||
      !GuHeadlessBytes(t->ConIn,&GuHeadless.inputCopy,sizeof(*t->ConIn))))return FALSE;
+#endif
   VOID *p=NULL;
+#if GU_CONSOLE_SPLITTER
+  if(bs->HandleProtocol(t->ConsoleInHandle,&input,&p)!=EFI_SUCCESS || p!=t->ConIn)return FALSE;
+#else
   if(bs->HandleProtocol(t->ConsoleOutHandle,&text,&p)!=EFI_SUCCESS || p!=t->ConOut)return FALSE;
   if(bs->HandleProtocol(t->StandardErrorHandle,&text,&p)!=EFI_SUCCESS || p!=t->StdErr)return FALSE;
   if(bs->HandleProtocol(t->ConsoleInHandle,&input,&p)!=EFI_SUCCESS || p!=t->ConIn)return FALSE;
+#endif
   EFI_HANDLE *handles=NULL;UINTN n=0;
   EFI_STATUS s=bs->LocateHandleBuffer(ByProtocol,&gop,NULL,&n,&handles);
   if(s==EFI_NOT_FOUND && !n && !handles)s=EFI_SUCCESS;
   else if(s==EFI_SUCCESS) {
+#if GU_CONSOLE_SPLITTER
+    if(!handles || n>2)s=EFI_UNSUPPORTED;
+#else
     if(!handles || !n || n>2)s=EFI_UNSUPPORTED;
+#endif
     for(UINTN i=0;s==EFI_SUCCESS && i<n;i++) {
       EFI_DEVICE_PATH_PROTOCOL *dp=NULL;EFI_GRAPHICS_OUTPUT_PROTOCOL *g=NULL;
       EFI_STATUS ps=bs->HandleProtocol(handles[i],&path,(VOID **)&dp);
-#if !GU_CONSOLE_AGGREGATE
+#if GU_CONSOLE_SPLITTER
+      /* Any surviving GOP after the GPU child is gone must be a pathless virtual console. */
+      if((ps!=EFI_UNSUPPORTED && ps!=EFI_NOT_FOUND) || dp ||
+         bs->HandleProtocol(handles[i],&gop,(VOID **)&g)!=EFI_SUCCESS || !g || !g->Mode)s=EFI_UNSUPPORTED;
+#elif !GU_CONSOLE_AGGREGATE
       if((ps!=EFI_UNSUPPORTED && ps!=EFI_NOT_FOUND) || dp ||
          (handles[i]!=t->ConsoleOutHandle && handles[i]!=t->StandardErrorHandle) ||
          bs->HandleProtocol(handles[i],&gop,(VOID **)&g)!=EFI_SUCCESS || !g || !g->Mode || g->Mode->FrameBufferBase || g->Mode->FrameBufferSize)s=EFI_UNSUPPORTED;

@@ -57,7 +57,7 @@ int main(int argc,char **argv) {
   Check(Run(31)!=EFI_SUCCESS && !Calls,"missing Reset rejected before any device detach");
   Check(RunFull(0)==EFI_SUCCESS && Calls==3 && Full.EdidDetached==0 && !Full.EdidAgent && EnableCalls==1 && ClaimCalls==1 && CloseCalls==1,"NV stop only after the console detach, then bounded IO/MEM-only restore; no EDID stage");
   Check(GuVerifyReleased(LastTable,TRUE)==EFI_SUCCESS,"zero physical GOP and protected graph verified");
-  Check(Live.Count+4+Full.ChildCount==sizeof(FixtureEdges)/sizeof(FixtureEdges[0]),"only three console edges, NV PCI owner and exact display children removed");
+  Check(Live.Count+4+Full.ChildCount+(GU_CONSOLE_SPLITTER?1:0)==sizeof(FixtureEdges)/sizeof(FixtureEdges[0]),"only the reviewed console, NV ownership and display-child edges removed");
   /* Scenarios 1, 2, 17, 28, 29 and 32 exercise the EDID stage, which does not exist here. */
   const int refuse[]={3,4,5,6,7,8,9,10,11,12,13,14,15,16,18,19,20};
   for(UINTN i=0;i<sizeof(refuse)/sizeof(refuse[0]);i++) {

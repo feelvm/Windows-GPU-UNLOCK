@@ -56,7 +56,7 @@ static void InputTests(void) {
 }
 int main(void) {
   Check(Run(0)==EFI_SUCCESS && Calls==2 && !OutputCalls,"single physical RTX survives console removal without output calls");
-  Check(Live.Count+3==sizeof(FixtureEdges)/sizeof(FixtureEdges[0]),"only three reviewed RTX consumer edges removed");
+  Check(Live.Count+(GU_CONSOLE_SPLITTER?2:3)==sizeof(FixtureEdges)/sizeof(FixtureEdges[0]),"only the reviewed RTX consumer edges removed");
   Check(GuVerifyPreparedConsole(LastTable)==EFI_SUCCESS,"fresh final graph passes");
   int bad[]={1,2,3,4,7,8,9,10,11,12,13,14,16,19,20,25,27,28,29};
   for(UINTN i=0;i<sizeof(bad)/sizeof(bad[0]);i++){

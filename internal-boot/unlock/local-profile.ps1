@@ -54,8 +54,8 @@ function Get-LocalProfile([string]$Repo) {
  if(!$legacySegment){$segment=[Convert]::ToInt32(($segmentRows[0].Value -replace '^#define GU_TARGET_SEGMENT 0x','' -replace 'U$',''),16)}
  $aggregateRows=@([regex]::Matches($text,'(?m)^[ \t]*#[ \t]*define[ \t]+GU_LOCAL_CONSOLE_AGGREGATE\b[^\r\n]*'))
  $childRows=@([regex]::Matches($text,'(?m)^[ \t]*#[ \t]*define[ \t]+GU_LOCAL_CHILD_COUNT\b[^\r\n]*'))
- if($text -match '(?m)^[ \t]*#[ \t]*undef[ \t]+GU_LOCAL_(CONSOLE_AGGREGATE|CHILD_COUNT)\b' -or
-    $text -match '(?m)^[ \t]*#[ \t]*(define|undef)[ \t]+GU_CONSOLE_(AGGREGATE|MULTI_CHILD|CHILD_COUNT)\b'){
+ if($text -match '(?m)^[ \t]*#[ \t]*undef[ \t]+GU_LOCAL_(CONSOLE_AGGREGATE|CHILD_COUNT|CONSOLE_SPLITTER)\b' -or
+    $text -match '(?m)^[ \t]*#[ \t]*(define|undef)[ \t]+GU_CONSOLE_(AGGREGATE|MULTI_CHILD|CHILD_COUNT|SPLITTER)\b'){
   throw 'Local console topology must use generated local metadata without overrides'
  }
  $legacyTopology=($aggregateRows.Count -eq 0 -and $childRows.Count -eq 0)
@@ -69,6 +69,12 @@ function Get-LocalProfile([string]$Repo) {
  }
  if($consoleAggregate -and $noEdidDriver){throw 'Aggregate local profiles require an EDID driver'}
  if($childCount -gt 2 -and ($consoleAggregate -or !$noEdidDriver)){throw 'Three/four children require non-aggregate firmware without an EDID driver'}
+ $splitterRows=@([regex]::Matches($text,'(?m)^[ \t]*#[ \t]*define[ \t]+GU_LOCAL_CONSOLE_SPLITTER\b[^\r\n]*'))
+ if($splitterRows.Count -gt 1 -or ($splitterRows.Count -eq 1 -and $splitterRows[0].Value -cnotmatch '^#define GU_LOCAL_CONSOLE_SPLITTER [01]$')){
+  throw 'Local splitter console requires one exact generated 0/1 value'
+ }
+ $splitter=$splitterRows.Count -eq 1 -and $splitterRows[0].Value.EndsWith(' 1')
+ if($splitter -and ($consoleAggregate -or $childCount -ne 1 -or !$noEdidDriver)){throw 'Splitter console requires non-aggregate, one child and no EDID driver'}
  return [ordered]@{
   Define='-DGU_PROFILE_LOCAL';Name=(Value 'GU_PROFILE_NAME' '"(LOCAL-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8})"')
   TargetPci=(Value 'GU_BOARD_ID' '0x([0-9a-f]{8})U');Subsystem=(Value 'GU_BOARD_SUBSYSTEM' '0x([0-9a-f]{8})U')
@@ -78,6 +84,7 @@ function Get-LocalProfile([string]$Repo) {
   NoEdidDriver=$noEdidDriver
   Segment=$segment;LegacySegment=$legacySegment
   ConsoleAggregate=$consoleAggregate;ChildCount=$childCount;LegacyTopology=$legacyTopology
+  SplitterConsole=$splitter
  }
 }
 
@@ -194,6 +201,10 @@ function Get-LocalProfileReport([string]$Repo,$Hardware) {
      !(Test-GuExactInteger $report.Replay.ChildCount $Hardware.ChildCount)){
    throw 'Generated profile report topology must match the header exactly'
   }
+  if($Hardware.SplitterConsole -and $topologyKeys -notcontains 'Splitter'){throw 'Generated profile report is missing the splitter topology'}
+ }
+ if($topologyKeys -contains 'Splitter' -and ($report.Replay.Splitter -isnot [bool] -or $report.Replay.Splitter -ne $Hardware.SplitterConsole)){
+  throw 'Generated profile report splitter topology must match the header exactly'
  }
  return $report
 }

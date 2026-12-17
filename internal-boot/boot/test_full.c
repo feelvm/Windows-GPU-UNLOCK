@@ -191,6 +191,10 @@ static EFI_STATUS ExtraDisconnect(EFI_HANDLE h,EFI_HANDLE agent,EFI_HANDLE child
     if(FullScenario==3)return EFI_DEVICE_ERROR;
     if(FullScenario==30){for(UINTN i=0;i<Live.Count;i++)if(Live.Edges[i].Handle==h && GuGuidEqual(&Live.Edges[i].Protocol,&PathGuid)){Live.Edges[i]=Live.Edges[--Live.Count];break;}return EFI_DEVICE_ERROR;}
     Drop(h,agent,&PciGuid);Drop(h,agent,&PathGuid);Phase=4;
+#if GU_CONSOLE_SPLITTER
+    /* Removing the NVIDIA display child removes the ConSplitter ConsoleOut link too. */
+    for(UINTN i=0;i<Live.Count;)if(Live.Edges[i].Handle==FX_Rtx)Live.Edges[i]=Live.Edges[--Live.Count];else i++;
+#endif
     MockConfig[1]&=~3U;MockAttributes&=~0x700ULL;
     if(FullScenario==5)MockConfig[4]^=0x1000000;
     if(FullScenario==14)Live.Edges[0].Count++;

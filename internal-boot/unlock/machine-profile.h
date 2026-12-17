@@ -92,6 +92,20 @@
 #define GU_CONSOLE_MULTI_CHILD 1
 #define GU_CONSOLE_CHILD_COUNT 2
 #endif
+/* EDK2 ConSplitter console (RTX 3060 Laptop capture): non-aggregate, one GPU
+ * display child, no EDID driver; ConPlatformDxe, GraphicsConsoleDxe and
+ * ConSplitterDxe identities come from the generated header. */
+#ifdef GU_LOCAL_CONSOLE_SPLITTER
+#if GU_LOCAL_CONSOLE_SPLITTER != 0 && GU_LOCAL_CONSOLE_SPLITTER != 1
+#error Local splitter console flag must be 0 or 1
+#endif
+#if GU_LOCAL_CONSOLE_SPLITTER && (GU_LOCAL_CONSOLE_AGGREGATE || GU_LOCAL_CHILD_COUNT != 1 || GU_NO_EDID_DRIVER != 1)
+#error Splitter console requires non-aggregate, one child and no EDID driver
+#endif
+#define GU_CONSOLE_SPLITTER GU_LOCAL_CONSOLE_SPLITTER
+#else
+#define GU_CONSOLE_SPLITTER 0
+#endif
 
 #elif defined(GU_PROFILE_PROBE_H610M_3060)
 
@@ -261,6 +275,13 @@
   2,1,12,0,0xd0,0x41,3,10,0,0,0,0,1,1,6,0,1,1,1,1,6,0,0,0,2,3,8,0,112,3,1,128,127,255,4,0
 #define GU_FIRMWARE_PROFILE GU_FIRMWARE_AMI_B650M_3057
 
+#endif
+
+#ifndef GU_CONSOLE_SPLITTER
+#define GU_CONSOLE_SPLITTER 0
+#endif
+#if GU_CONSOLE_SPLITTER && (!defined(GU_PROFILE_LOCAL) || GU_CONSOLE_AGGREGATE || GU_NO_EDID_DRIVER != 1)
+#error Splitter console is only for the non-aggregate no-EDID local profile
 #endif
 
 /* The transaction/layout code is shared; family traits and exact firmware

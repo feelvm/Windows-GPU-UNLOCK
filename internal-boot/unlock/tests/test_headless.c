@@ -89,7 +89,11 @@ int main(int argc,char **argv) {
   CHECK(argc==4);exact_load(argv[1],argv[2]);load_fixture_assets(argv[1],argv[3]);memcpy(originals,GuAssets,sizeof(originals));
   for(int mode=0;mode<=16;mode++) {
     HeadSetup(mode);EFI_STATUS s=run_app();
-    if(mode==0 || mode==2) {
+    if(mode==0 || mode==2
+#if GU_CONSOLE_SPLITTER
+       || mode==3 /* ConSplitter's pathless virtual GOP mirrors the physical framebuffer */
+#endif
+       ) {
       CHECK(s==EFI_SUCCESS && Reads==30 && fake.flrs==1 && fake.gsp_starts==1 && fake.sec2_starts==1);
       CHECK(registers[SS0/4]==0x88888888 && registers[SS1/4]==8 && Gu.quiesced && !halted && !fake.pool_live);
     }else{CHECK(s!=EFI_SUCCESS && !Gu.started && !fake.mmio_writes && !fake.master_enables && !fake.flrs);}
