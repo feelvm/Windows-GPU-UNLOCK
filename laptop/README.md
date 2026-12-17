@@ -58,7 +58,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\research\profile\build-pro
    Plug it in, note its drive letter (e.g. `E`), then:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\laptop\stage-probe.ps1 -Drive E
+# Repo root: C:\Users\feel\.t3\scratch\2026-12-17-https-github-com-windows-gpu-0747087d
+# (`.\laptop\stage-probe.ps1` is relative to that folder; run `cd` there first, or use the absolute path.)
+& 'C:\Users\feel\.t3\scratch\2026-12-17-https-github-com-windows-gpu-0747087d\laptop\stage-probe.ps1' -Drive E
 ```
 
 ### Capture (twice, each after a FULL shutdown)
@@ -72,7 +74,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\laptop\stage-probe.ps1 -Dr
 7. Plug the stick back into Windows and run:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\laptop\collect-captures.ps1 -Drive E
+& 'C:\Users\feel\.t3\scratch\2026-12-17-https-github-com-windows-gpu-0747087d\laptop\collect-captures.ps1' -Drive E
 ```
 
    This copies the complete `DIAGnn.TXT` files and the current `IMGnn.BIN` / `PROM.BIN` into `research/profile/local/capture/` (git-ignored).
