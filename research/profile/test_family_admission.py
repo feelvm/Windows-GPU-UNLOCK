@@ -52,7 +52,7 @@ class FamilyAdmissionTests(unittest.TestCase):
         cases=((0x220410de,0xb72000a1,0x6000,('60008','60009','60010','6000a')),
                (0x248710de,0xb74000a1,0x3000,('60010',)),
                (0x250410de,0xb76000a1,0x3000,('60010',)),
-               (0x256010de,0xb76000a1,0x1800,('60010',)),
+               (0x256010de,0xb76000a1,0x1800,('6000a',)),
                (0x248410de,0xb74000a1,0x2000,('60009',)),
                (0x24c910de,0xb74000a1,0x2000,('60015',)),
                (0x220a10de,0xb72000a1,0x3000,('60010',)))
@@ -61,7 +61,7 @@ class FamilyAdmissionTests(unittest.TestCase):
                 code={'version':version_code['version'],'text_sha256':hash_code['text_sha256']}
                 text = data.synthetic_capture(board=board, chip=chip,
                                               memory=memory)
-                text = re.sub(r'version=0x600(?:09|10|15)', 'version=0x'+code['version'], text)
+                text = re.sub(r'version=0x600(?:09|10|15|0a)', 'version=0x'+code['version'], text)
                 with tempfile.TemporaryDirectory() as folder:
                     diag=Path(folder)/'DIAG00.TXT';diag.write_text(text)
                     with patch.object(data.mp, 'code_hash', return_value={'sha256':code['text_sha256'], 'bytes':0x500}):

@@ -53,8 +53,15 @@
       "family": "GA106",
       "memory": ["3000", "1800"],
       "pci_memory": {"250410de": ["3000"], "256010de": ["1800"]},
-      "nvgop": [{"version": "60010", "text_sha256": "615b37a708b1894e18d7fa60cfcdacaa4d8b598863a10b8103d231a595847b2b"}],
-      "evidence": ["evidence/h610m-3060-usb", "https://github.com/windows-GPU-UNLOCK/Windows-GPU-UNLOCK/issues/144"]
+      "nvgop": [
+        {"version": "60010", "text_sha256": "615b37a708b1894e18d7fa60cfcdacaa4d8b598863a10b8103d231a595847b2b"},
+        {"version": "6000a", "text_sha256": "8924ba488419e5d82b524d10e8dd63bfe886f077026fae1a9cc03e25b920b276"}
+      ],
+      "pci_nvgop": {
+        "250410de": [{"version": "60010", "text_sha256": "615b37a708b1894e18d7fa60cfcdacaa4d8b598863a10b8103d231a595847b2b"}],
+        "256010de": [{"version": "6000a", "text_sha256": "8924ba488419e5d82b524d10e8dd63bfe886f077026fae1a9cc03e25b920b276"}]
+      },
+      "evidence": ["evidence/h610m-3060-usb", "https://github.com/windows-GPU-UNLOCK/Windows-GPU-UNLOCK/issues/144", "https://github.com/impacifist/Windows-GPU-UNLOCK/issues/102"]
     }
   ],
   "nvgop": [
