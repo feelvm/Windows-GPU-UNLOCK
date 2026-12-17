@@ -24,10 +24,11 @@ class FamilyAdmissionTests(unittest.TestCase):
         accepted = {(0x220410de, 0xb72000a1, 0x6000), (0x220410de, 0xb72000a1, 0x5ff4),
                     (0x220310de, 0xb72000a1, 0x6000), (0x220310de, 0xb72000a1, 0x5ff4),
                     (0x248710de, 0xb74000a1, 0x3000), (0x250410de, 0xb76000a1, 0x3000),
+                    (0x256010de, 0xb76000a1, 0x1800),
                     (0x248410de, 0xb74000a1, 0x2000), (0x24c910de, 0xb74000a1, 0x2000), (0x220a10de, 0xb72000a1, 0x3000)}
         for board, chip, memory in itertools.product(
-                (0x220410de, 0x220310de, 0x248710de, 0x250410de, 0x248410de, 0x24c910de, 0x248210de, 0x220a10de, 0x221610de, 0x999910de),
-                (0xb72000a1, 0xb74000a1, 0xb76000a1, 0xb76000a2), (0x6000, 0x5ff4, 0x3000, 0x2800, 0x2000)):
+                (0x220410de, 0x220310de, 0x248710de, 0x250410de, 0x256010de, 0x248410de, 0x24c910de, 0x248210de, 0x220a10de, 0x221610de, 0x999910de),
+                (0xb72000a1, 0xb74000a1, 0xb76000a1, 0xb76000a2), (0x6000, 0x5ff4, 0x3000, 0x2800, 0x2000, 0x1800)):
             text = data.synthetic_capture(board=board, chip=chip, memory=memory)
             with self.subTest(board=board, chip=chip, memory=memory):
                 if (board, chip, memory) in accepted:
@@ -38,11 +39,11 @@ class FamilyAdmissionTests(unittest.TestCase):
                         data.analyze(text, ENVELOPE)
 
     def test_new_families_across_nonaggregate_topologies(self):
-        for (board, chip), bus, igpu, no_edid, children in itertools.product(
-                ((0x248710de, 0xb74000a1), (0x250410de, 0xb76000a1)),
+        for (board, chip, memory), bus, igpu, no_edid, children in itertools.product(
+                ((0x248710de, 0xb74000a1, 0x3000), (0x250410de, 0xb76000a1, 0x3000), (0x256010de, 0xb76000a1, 0x1800)),
                 (1, 43, 255), (False, True), (False, True), (1, 2)):
             with self.subTest(board=board, bus=bus, igpu=igpu, no_edid=no_edid, children=children):
-                result = data.analyze(data.synthetic_capture(board=board, chip=chip, memory=0x3000,
+                result = data.analyze(data.synthetic_capture(board=board, chip=chip, memory=memory,
                                       bus=bus, igpu=igpu, no_edid=no_edid, children=children), ENVELOPE)
                 self.assertEqual(result['no_edid_driver'], no_edid)
 
@@ -51,6 +52,7 @@ class FamilyAdmissionTests(unittest.TestCase):
         cases=((0x220410de,0xb72000a1,0x6000,('60008','60009','60010','6000a')),
                (0x248710de,0xb74000a1,0x3000,('60010',)),
                (0x250410de,0xb76000a1,0x3000,('60010',)),
+               (0x256010de,0xb76000a1,0x1800,('60010',)),
                (0x248410de,0xb74000a1,0x2000,('60009',)),
                (0x24c910de,0xb74000a1,0x2000,('60015',)),
                (0x220a10de,0xb72000a1,0x3000,('60010',)))

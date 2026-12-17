@@ -51,7 +51,10 @@
 #elif GU_GPU_FAMILY == GU_GPU_FAMILY_GA106
 #define GU_GPU_FAMILY_NAME "GA106"
 #define GU_FAMILY_CHIP_ID 0xb76000a1U
-#if GU_BOARD_ID != 0x250410deU || GU_DEVICE_MEMORY_SIZE != 0x3000U
+/* Issue #144 reports the RTX 3060 Laptop 6 GiB tuple: 10de:2560 with 0x1800 MiB
+ * on GA106M (chip 0xb76000a1). Both GA106 tuples stay exact: neither
+ * 2504/0x1800 nor 2560/0x3000 is admitted. */
+#if !((GU_BOARD_ID == 0x250410deU && GU_DEVICE_MEMORY_SIZE == 0x3000U) || (GU_BOARD_ID == 0x256010deU && GU_DEVICE_MEMORY_SIZE == 0x1800U))
 #error Card identity or memory is outside the reviewed GA106 family combinations
 #endif
 #else

@@ -49,6 +49,11 @@ class FamilyTests(unittest.TestCase):
                  (104, 0x24c910de, 0x2000, 0xb74000a2),
                  (102, 0x24c910de, 0x2000, 0xb72000a1),
                  (106, 0x250410de, 0x2000, 0xb76000a1),
+                 (106, 0x250410de, 0x1800, 0xb76000a1),
+                 (106, 0x256010de, 0x3000, 0xb76000a1),
+                 (106, 0x256010de, 0x2000, 0xb76000a1),
+                 (106, 0x256010de, 0x1800, 0xb76000a2),
+                 (104, 0x256010de, 0x1800, 0xb74000a1),
                  (106, 0x248710de, 0x3000, 0xb76000a1),
                  (204, 0x278610de, 0x3000, 0x194000a1),
                  (102, 0x220410de, 0x6000, 0xb74000a1)]
@@ -67,6 +72,11 @@ class FamilyTests(unittest.TestCase):
     def test_rtx3060ti_uses_the_shared_ga104_implementation(self):
         done=compile_source('#include "gpu-family.h"\n_Static_assert(GU_GPU_FAMILY == 104, "GA104");\n',
             ['-DGU_PROFILE_LOCAL','-DGU_BOARD_ID=0x24c910deU','-DGU_DEVICE_MEMORY_SIZE=0x2000U','-DGU_CHIP_ID=0xb74000a1U'])
+        self.assertEqual(done.returncode,0,done.stderr)
+
+    def test_rtx3060_laptop_6gb_uses_exact_ga106_tuple(self):
+        done=compile_source('#include "gpu-family.h"\n_Static_assert(GU_GPU_FAMILY == 106, "GA106");\n',
+            ['-DGU_PROFILE_LOCAL','-DGU_BOARD_ID=0x256010deU','-DGU_DEVICE_MEMORY_SIZE=0x1800U','-DGU_CHIP_ID=0xb76000a1U'])
         self.assertEqual(done.returncode,0,done.stderr)
 
     def test_rtx3080_12gb_uses_exact_ga102_tuple(self):
