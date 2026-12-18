@@ -12,7 +12,7 @@ The internal 1920x1080@144 panel is driven by the RTX itself (discrete/dGPU mode
 | 1 | Admit `10de:2560` to the probe + envelope; build probe; 2 cold USB captures | **done** (DIAG00/DIAG01 in `research/profile/local/capture`) |
 | 2 | Generator + splitter-console topology (ConPlatformDxe / GraphicsConsoleDxe / ConSplitterDxe) | **done** (commit `b0b7b1b`) |
 | 3 | Local profile `LOCAL-256010de-3a8117aa-f8b2cab4`, 22 host jobs pass, USB package built & staged on F: | **done** |
-| 4 | Supervised unlock boot + benchmark + compatibility report | **run 1 stalled in prepare (diagnosed + fixed `da8403f`); wrapper `a80a4faf…` needs re-staging, then retry** |
+| 4 | Supervised unlock boot + benchmark + compatibility report | **run 2 (wrapper `a80a4faf…`, 01:43) SUCCEEDED: clean transaction, Windows booted, FP16 tensor ≈ 59 TFLOPS @ ~2.08 GHz (≈ unlocked full rate)**; stock baseline + upstream report pending |
 
 ## What the captures showed (2026-12-17)
 
@@ -109,6 +109,46 @@ for `GU_CONSOLE_SPLITTER`; `full-release.c` preflight expects zero active edges 
 (splitter block in `FullConsumers`/`FullExpected` reverted); mocks simulate the cascade. All 22
 local-profile host jobs pass again. New wrapper `a80a4faf…`, child unchanged `ec1c68b6…`.
 Staging the new wrapper on F: needs an elevated copy (`stage-usb.ps1`); F: is hidden from non-admin sessions.
+
+## Run 2 (2026-12-18 01:43, wrapper `a80a4faf…`) — SUCCESS
+
+Stick logs: `HLS000001.TXT` (wrapper) and `AUTO000000\REPORT.TXT` (child), copied to
+`C:\Users\feel\AppData\Local\Temp\opencode\stick-logs`.
+
+Wrapper events (all `status=0`): `console-prepare-preflight` → `detach-rtx-textout-*` + verified →
+`detach-rtx-graphics-console-*` + verified → `stage2a-success` → `headless-console-pre-release-verification` →
+`headless-display-child-consumers-preflight` → `no-edid-driver-on-this-firmware` → `nvidia-code-profile` →
+`full-release-preflight` → `detach-nvidia-*` + `nvidia-detach-verified` → `pci-decode-restore-result` →
+`full-release-ready-for-original-unlock` → `full-preparation-result` → `automatic-unlock-start-Esc-cancels` →
+`original-unlock-return` → `full-windows-start` → `windows-preclose-verify-begin` → `verify-complete` →
+`windows-close-files-next-then-final-verify-and-StartImage`.
+
+Child (`AUTO000000\REPORT.TXT`, key lines):
+
+```text
+cold state: chip=0xb76000a1 plm=0xffffff8f gfw=0x8b8f/0x3ff/0x10 WPR2_HI=0 SS0=0x5220004 SS1=0x7
+entry selectors: latched_once=1 SS0=0x5220004 SS1=0x7 SS0target=0x88888888 SS1policy=full SS1target=0x8
+FWSEC fuse: raw=0x3 version=2 ; FWSEC signature selection: versions=0x7 fuse_version=2 sig_bytes=384
+Bus Master enabled: command=0x7 attributes=0x700 matched=1
+selector intent: SS0target=0x88888888 SS1entry=0x7 SS1target=0x8 (one SS1 write)
+pre-FLR selectors: ss0=0x88888888 expected=0x88888888 ss1=0x8 expected=0x8
+PCIe FLR returned: result=0
+post-FLR SEC2 reset released, GSP halted, BME=0 pending=0 WPR2=1ffffe00:00000000 SS0=88888888 SS1=00000008
+restore PCI command: actual=0x3 original=0x3 mask=0x6
+transaction result=0 containment=0 started=1 quiesced=1 fault=0 retained=0 maps=0 FLR=1
+FINAL status=0 stage=transaction attempted=1 driver_release=0 clean=1
+```
+
+Windows booted at 01:43:06 (same power session, no reset). In that session:
+
+- `dorlander/tensor_bench.py` (CUDA Driver API FP16 `mma.sync.m16n8k16`, f32 accumulate, 30 SMs):
+  **58.6 / 59.0 TFLOPS**, SM clock sampled ~2077–2092 MHz, ~89–94 W, ~63 °C.
+  Per SM per clock: 59.0e12/(30 × 2.085e9) ≈ 943 FLOP/clk/SM ≈ the unlocked full issue rate
+  (3070 Laptop reference: ~897 unlocked @1500, ~500 locked). Locked at 2.08 GHz would be ≈ 30 TFLOPS.
+- `torch`/`numpy`/`nvcc` are not installed on this machine; the bench uses only `nvcuda.dll` + Python ctypes.
+
+Next: rerun the same bench after a normal stock boot for an on-machine before/after pair (expected locked ≈ 25–30 TFLOPS),
+then file the compatibility report (profile.json values, HLS/AUTO logs, numbers; no PROM/assets).
 
 ## Known risks for the first boot (untested paths)
 
