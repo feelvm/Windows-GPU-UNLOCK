@@ -12,7 +12,7 @@ The internal 1920x1080@144 panel is driven by the RTX itself (discrete/dGPU mode
 | 1 | Admit `10de:2560` to the probe + envelope; build probe; 2 cold USB captures | **done** (DIAG00/DIAG01 in `research/profile/local/capture`) |
 | 2 | Generator + splitter-console topology (ConPlatformDxe / GraphicsConsoleDxe / ConSplitterDxe) | **done** (commit `b0b7b1b`) |
 | 3 | Local profile `LOCAL-256010de-3a8117aa-f8b2cab4`, 22 host jobs pass, USB package built & staged on F: | **done** |
-| 4 | One supervised unlock boot + benchmark + compatibility report | **pending (operator)** |
+| 4 | Supervised unlock boot + benchmark + compatibility report | **run 1 stalled in prepare (diagnosed + fixed `da8403f`); wrapper `a80a4faf…` needs re-staging, then retry** |
 
 ## What the captures showed (2026-12-17)
 
@@ -83,6 +83,32 @@ hides the ESP-typed FAT32 partition (`GPUUNLOCK`, disk 2 partition 3, 1 GiB) fro
 Expected on this GPU class (Dell G15 #144, same `10de:2560`): FP16/BF16 GEMM ≈ 1.9–2×, TF32 ≈ +68 %, FP32/bandwidth flat.
 This Legion's 130 W limit may cap the gain below 2×. Sleep/reboot reverts the unlock; the dGPU idle power-down (RTD3)
 can revert it too (keep-alive scripts exist in `Dorlander/rtx3070-laptop-gpu-unlock`).
+
+## Run 1 (2026-12-18 00:57, wrapper `0b6ad2de…`) — stalled in prepare, diagnosed
+
+Stick log `HLS000000.TXT` (copied to `C:\Users\feel\AppData\Local\Temp\opencode\stick-logs`):
+
+```text
+pre-release-cold-check status=0
+gpu-console-graph-v1 … capture-complete=1          (first graph, 650 handles)
+console-prepare-preflight status=0                  Displays + Snapshot + Consumers + Alive all passed
+detach-rtx-textout-intent status=0
+detach-rtx-textout-return status=0                  DisconnectController(RTX child, ConPlatformDxe) returned SUCCESS
+detach-textout-verified status=0x8000000000000006   EFI_NOT_READY: graph mismatch -> FullRelease failed -> Stop() hangs
+```
+
+Diff of the two captured graphs (before / after that call): exactly three edges disappeared —
+`(Rtx, TextOut, ConPlatformDxe, BY_DRIVER)`, `(Rtx, ConsoleOutDevice d3b36f2c, ConSplitterDxe, BY_DRIVER)`
+and `(Rtx, ConsoleOutDevice, ConSplitterDxe, BY_CHILD→console)`; `d3b36f2c` was also uninstalled from the
+RTX child. So stopping ConPlatformDxe uninstalls the ConsoleOut device protocol, and the firmware
+disconnects ConSplitterDxe from the RTX child in the **same stage 1**. No GPU write/unlock happened
+(failure was before any release), so the machine stayed stock; `Stop()` just spins (why it "stalled").
+
+Fix (`da8403f`): `prepare-console.c Removed()` expects the ConSplitter edges to disappear at stage 1
+for `GU_CONSOLE_SPLITTER`; `full-release.c` preflight expects zero active edges on the child again
+(splitter block in `FullConsumers`/`FullExpected` reverted); mocks simulate the cascade. All 22
+local-profile host jobs pass again. New wrapper `a80a4faf…`, child unchanged `ec1c68b6…`.
+Staging the new wrapper on F: needs an elevated copy (`stage-usb.ps1`); F: is hidden from non-admin sessions.
 
 ## Known risks for the first boot (untested paths)
 
