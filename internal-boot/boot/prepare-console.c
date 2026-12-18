@@ -373,6 +373,12 @@ static BOOLEAN SameEdge(const EDGE *a,const EDGE *b) {
 static BOOLEAN Removed(const PLAN *p,const EDGE *e,UINTN stage) {
   if(e->Handle!=p->Rtx)return FALSE;
   if(stage>=1 && e->Agent==p->OutAgent && GuGuidEqual(&e->Protocol,&TextGuid))return TRUE;
+#if GU_CONSOLE_SPLITTER
+  /* Stopping ConPlatformDxe uninstalls the ConsoleOut device protocol from the RTX
+   * child (captured 2026-12-18), so the firmware also disconnects ConSplitterDxe from
+   * the child in the same first detach stage. */
+  if(stage>=1 && e->Agent==p->SplitAgent && GuGuidEqual(&e->Protocol,&ConsoleOutDevGuid))return TRUE;
+#endif
   return stage>=2 && e->Agent==p->GfxAgent && GuGuidEqual(&e->Protocol,&GopGuid);
 }
 static BOOLEAN ExpectedGraph(const PLAN *p,const GRAPH *original,const GRAPH *current,UINTN stage) {

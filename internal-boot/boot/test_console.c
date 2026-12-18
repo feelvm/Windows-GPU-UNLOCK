@@ -198,6 +198,11 @@ static EFI_STATUS EFIAPI Disconnect(EFI_HANDLE controller,EFI_HANDLE agent,EFI_H
   if(Scenario==3 || (Scenario==7 && Calls==2))return EFI_DEVICE_ERROR;
   if(Scenario==19)return EFI_WARN_UNKNOWN_GLYPH;
   if(Scenario!=4)Drop(FX_Rtx,agent,Calls==1?&TextGuid:&GopGuid);
+#if GU_CONSOLE_SPLITTER
+  /* Stopping ConPlatformDxe uninstalls the ConsoleOut device protocol, so the firmware
+   * also disconnects ConSplitterDxe from the RTX child in the same first stage. */
+  if(Scenario!=4 && Calls==1)Drop(FX_Rtx,FX_SplitAgent,(EFI_GUID *)&ConsoleOutDevGuid);
+#endif
   if(Scenario==5)Drop(FX_Amd,FX_OutAgent,&TextGuid);
   if(Scenario==6)AmdMode.FrameBufferBase=0;
   if(Scenario==10)Live.Edges[0].Count++;

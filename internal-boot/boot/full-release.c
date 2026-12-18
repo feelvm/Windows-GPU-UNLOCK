@@ -445,22 +445,11 @@ static EFI_STATUS FullConsumers(const GRAPH *g) {
 #if !GU_NO_EDID_DRIVER
     UINTN edges=0;
 #endif
-#if GU_NO_EDID_DRIVER && GU_CONSOLE_SPLITTER
-    UINTN splitDriver=0,splitChild=0;
-#endif
     for(UINTN i=0;i<g->Count;i++) {
       const EDGE *e=&g->Edges[i];
       if(e->Handle==PreparedPlan.RtxPci && e->Agent!=Full.NvAgent)return EFI_ACCESS_DENIED;
       if(e->Handle!=Full.Children[c])continue;
 #if GU_NO_EDID_DRIVER
-#if GU_CONSOLE_SPLITTER
-      /* ConSplitterDxe keeps the ConsoleOut device link of the GPU child until the
-       * NVIDIA driver is released and the display child disappears with it. */
-      if(GuGuidEqual(&e->Protocol,&ConsoleOutDevGuid) && e->Agent==PreparedPlan.SplitAgent && e->Count==1) {
-        if(e->Attributes==EFI_OPEN_PROTOCOL_BY_DRIVER && e->Controller==Full.Children[c]){splitDriver++;continue;}
-        if(e->Attributes==EFI_OPEN_PROTOCOL_BY_CHILD_CONTROLLER && e->Controller==PreparedPlan.Console){splitChild++;continue;}
-      }
-#endif
       /* No EDID driver is bound on this firmware and the console drivers were detached before
        * this point: any live driver still holding a display child is unreviewed. */
       return EFI_ACCESS_DENIED;
@@ -470,9 +459,6 @@ static EFI_STATUS FullConsumers(const GRAPH *g) {
       edges++;
 #endif
     }
-#if GU_NO_EDID_DRIVER && GU_CONSOLE_SPLITTER
-    if(splitDriver!=1 || splitChild!=1)return EFI_ACCESS_DENIED;
-#endif
 #if !GU_NO_EDID_DRIVER
     if(edges!=1)return EFI_ACCESS_DENIED;
 #endif
@@ -593,11 +579,6 @@ static BOOLEAN FullExpected(const GRAPH *g,UINTN stage) {
     if(stage>=3 && e->Handle==PreparedPlan.Rtx && e->Agent==Full.EdidAgent && GuGuidEqual(&e->Protocol,&EdidGuid))continue;
 #endif
     if(stage>=4 && e->Handle==PreparedPlan.RtxPci && e->Agent==Full.NvAgent)continue;
-#if GU_CONSOLE_SPLITTER
-    /* Releasing nvgop destroys the GPU display child; ConSplitterDxe's ConsoleOut
-     * link on it disappears in the same firmware cascade. */
-    if(stage>=4 && e->Handle==PreparedPlan.Rtx)continue;
-#endif
     wanted++;UINTN found=0;
     for(UINTN j=0;j<g->Count;j++)if(SameEdge(e,&g->Edges[j]))found++;
     if(found!=1)return FALSE;
