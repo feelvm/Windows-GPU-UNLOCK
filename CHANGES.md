@@ -1,6 +1,28 @@
 # Changes
 
-## Unreleased — refuse USB staging while BitLocker protection is active
+## Unreleased - RTX 3060 Laptop 6 GB (`10de:2560`) and EDK2 ConSplitter console
+
+- Probe/envelope: the generic read-only probe deep-reads `10de:2560`; `proven.json` and `gpu-family.h` admit the exact
+  GA106 `10de:2560` + `0x1800` MiB tuple (issue #144), and a GA106 `pci_nvgop` map allows the reviewed `6000a`
+  nvgop code only on `2560` (Lenovo Legion 5 17ACH6H capture, VBIOS 94.06.13.40.81; hash issue #102).
+- `make-profile.py`: detects the EDK2/Insyde ConSplitter laptop console (pathful RTX GOP child plus pathless
+  `ConsoleOutHandle` with a mirrored non-zero framebuffer; ConPlatformDxe `51ccf399...` opens TextOut, GraphicsConsoleDxe
+  `cccb0c28...` opens GOP, ConSplitterDxe `408edcec...` owns the ConsoleOut device `d3b36f2c...` link; no EDID driver).
+  It emits `GU_LOCAL_CONSOLE_SPLITTER` with the captured driver GUID/size/version defines and reports `Replay.Splitter`.
+  The Gfx and ConSplitter binding `Stop` pointers were firmware-repointed between boots and are not pinned
+  (`GU_CONSOLE_GFX_STOP 0`, checkStop off).
+- Prepare/release (`GU_CONSOLE_SPLITTER`, non-aggregate no-EDID local profile): the pathless console GOP is skipped
+  even with a non-zero framebuffer; stopping ConPlatformDxe uninstalls the ConsoleOut device protocol, so the firmware
+  also disconnects ConSplitterDxe from the RTX child in the same first detach stage (`Removed()`); after release the
+  headless checks tolerate the virtual console and its pathless GOP vanishing (input console, no pathful GOP and the
+  unchanged driver graph remain required). `local-profile.ps1`/`test-profile.ps1`, fixtures and host mocks updated.
+- Hardware evidence: Lenovo Legion 5 17ACH6H local profile `LOCAL-256010de-3a8117aa-f8b2cab4` (wrapper `a80a4faf...`,
+  child `ec1c68b6...`) completed one prepared cold-boot unlock (`SS0=88888888 SS1=8`, `FLR=1`, `FINAL status=0 clean=1`),
+  started Windows Boot Manager directly with a usable display, and measured FP16 `mma.sync` (f32 accumulate)
+  58.6-59.0 TFLOPS at ~2.08 GHz in that boot. Single supervised cold boot only; no restart/sleep/resume or matched
+  locked baseline yet (see `laptop/README.md`).
+
+## Unreleased - refuse USB staging while BitLocker protection is active
 
 - `stage-usb.ps1` refuses before the first write while BitLocker protection on C:
   is active. Elevated, it reads `Get-BitLockerVolume`; otherwise the shell's

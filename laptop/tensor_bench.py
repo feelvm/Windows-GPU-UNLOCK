@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # FP16 tensor-core throughput microbenchmark via the CUDA Driver API (nvcuda.dll).
-# No CUDA toolkit / no PyTorch: the driver JITs the embedded PTX. Works on Python 3.14.
+# No CUDA toolkit / no PyTorch: the driver JITs the embedded PTX.
+# Adapted from Dorlander/rtx3070-laptop-gpu-unlock scripts/tensor_bench.py (GPL-2.0-only);
+# the verdict thresholds below are the original RTX 3070 Laptop (40 SM) reference values.
 # A tight warp-level mma.sync.m16n8k16 (f16 in, f32 accumulate) loop; many warps hide
 # latency so tensor cores saturate. The gpu-unlock speed unlock ~doubles this rate.
 import ctypes as C, time, sys
